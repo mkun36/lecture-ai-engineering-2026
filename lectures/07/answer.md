@@ -52,7 +52,7 @@ STEP 5 の Lambda のログ（STEP 5 の手順7のコマンドで表示された
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-どこまで進んだか：基礎
+どこまで進んだか：実装
 
 やったこと：演習でデプロイしたチャットアプリについて、動作ログ、未認証時のAPIの応答、Terraformのstateに記録されたリソース及び各サービスの料金を確認し、動作、公開範囲、構成及び月額費用を整理した。
 
@@ -140,15 +140,43 @@ AI ツールを使った箇所と、自分で確かめた範囲：Copilotを使�
 
 ### 実装の記録
 
-<!-- 実装まで進んだら書きます。 -->
-
-変更したところと理由：
+変更したところと理由：`terraform.tfvars` の `model_id` を `us.amazon.nova-lite-v1:0` から `us.amazon.nova-micro-v1:0` に変更した。モデルの変更がTerraformのplanにどのような差分として表示され、同じ質問への回答内容、トークン数及び実行時間にどのような違いが生じるかを確認するためである。
 
 plan の差分（最後の行と、変わるリソース）：
 
+```text
+# aws_lambda_function.chat will be updated in-place
+~ resource "aws_lambda_function" "chat" {
+    ~ environment {
+        ~ variables = {
+            ~ "MODEL_ID" = "us.amazon.nova-lite-v1:0" -> "us.amazon.nova-micro-v1:0"
+          }
+      }
+  }
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+```
+
+変更対象は `aws_lambda_function.chat` の環境変数 `MODEL_ID` のみであり、Lambdaは置換されず、in-placeで更新された。リソースの追加及び削除はなかった。
+
 変更の前後の結果（同じ質問での違い）：
 
-戻し方と、戻した結果：
+「日本の首都を一文で答えてください。」という同じ質問を、変更前後に送信した。
+
+| 項目 | Nova Lite（変更前） | Nova Micro（変更後） |
+|---|---:|---:|
+| 入力トークン数 | 11 | 11 |
+| 出力トークン数 | 8 | 46 |
+| 合計トークン数 | 19 | 57 |
+| 実行時間 | 4,967.83 ms | 6,002.47 ms |
+| 課金対象時間 | 5,289 ms | 6,341 ms |
+| 最大メモリ使用量 | 92 MB | 92 MB |
+| 初期化時間 | 320.89 ms | 337.92 ms |
+| 終了理由 | `end_turn` | `end_turn` |
+
+Nova Liteは「日本の首都は東京です。」と簡潔に回答した。一方、Nova Microは「日本は東京を首都としています。」と回答した後、東京の位置付けや観光スポットも補足した。この1回の試行では、Nova Microは「一文で」という指示に対して情報を多く追加し、Nova Liteより出力トークン数が38多く、実行時間も約1.03秒長かった。ただし、単一試行の結果であるため、モデル間の一般的な性能差を示すものではない。
+
+戻し方と、戻した結果：`terraform.tfvars` の `model_id` を `us.amazon.nova-lite-v1:0` に戻し、`terraform plan -out=day7.tfplan` を実行した。planでは、`aws_lambda_function.chat` の環境変数 `MODEL_ID` のみがNova MicroからNova Liteへin-placeで更新され、`Plan: 0 to add, 1 to change, 0 to destroy.` となることを確認した。その後、保存したplanを適用し、画面から質問して、ログの `Using model:` が `us.amazon.nova-lite-v1:0` に戻ったこと及び回答が正常に生成されたことを確認した。最後に `terraform plan` を実行し、`No changes. Your infrastructure matches the configuration.` と表示されることを確認した。
 
 ### 発展1の記録
 
