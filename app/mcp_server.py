@@ -41,6 +41,24 @@ def main() -> None:
         # stdio では標準出力がプロトコルの通信路になるので、print してはいけない
         server.run()
 
+@server.tool()
+def make_quiz(lecture: int) -> str:
+    """指定した回の講義内容から、復習用クイズを作るための要点を返す。
+
+    lectureには、存在する講義回を1始まりの整数で指定する。
+    """
+    summary = tools.get_lecture_summary(lecture)
+
+    if f"第{lecture}回の要点はまだありません。" in summary:
+        return (
+            f"第{lecture}回のクイズは作成できません。"
+            f"理由: {summary}"
+        )
+
+    return (
+        f"第{lecture}回の講義要点を基に、復習用の四択クイズを1問作ってください。\n"
+        f"講義要点:\n{summary}"
+    )
 
 if __name__ == "__main__":
     main()
