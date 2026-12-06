@@ -52,7 +52,7 @@ STEP 5 の Lambda のログ（STEP 5 の手順7のコマンドで表示された
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-どこまで進んだか：実装
+どこまで進んだか：発展1
 
 やったこと：演習でデプロイしたチャットアプリについて、動作ログ、未認証時のAPIの応答、Terraformのstateに記録されたリソース及び各サービスの料金を確認し、動作、公開範囲、構成及び月額費用を整理した。
 
@@ -180,19 +180,77 @@ Nova Liteは「日本の首都は東京です。」と簡潔に回答した。�
 
 ### 発展1の記録
 
-<!-- 発展1まで進んだら書きます。API キーは書きません。 -->
+接続先と、使ったモデル：接続先を Amazon Bedrock から Gemini API の generateContent エンドポイントへ変更し、モデルには gemini-3.5-flash-lite を使用した。
 
-接続先と、使ったモデル：
+API の仕様（認証・リクエストとレスポンスの形）：Gemini APIへのリクエストはHTTPSのPOSTで送信し、APIキーを x-goog-api-key ヘッダーに設定した。リクエスト本文では、会話履歴を contents の配列として渡し、各発言の本文を parts[].text に格納した。画面側の会話履歴ではアシスタントの役割を assistant としているが、Gemini APIへ送信するときだけ model に変換した。生成条件は generationConfig に設定し、maxOutputTokens を512、temperature を0.7、topP を0.9とした。回答本文は candidates[0].content.parts[0].text、終了理由は candidates[0].finishReason、トークン数は usageMetadata から取得した。
 
-API の仕様（認証・リクエストとレスポンスの形）：
+~~~text
+リクエストの概略：
+POST /v1beta/models/gemini-3.5-flash-lite:generateContent
+x-goog-api-key: <APIキー>
+Content-Type: application/json
 
-API キーの渡し方：
+{
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "桃太郎の話を3行で教えてください。"
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 512,
+    "temperature": 0.7,
+    "topP": 0.9
+  }
+}
+~~~
 
-観測した失敗と、その原因・修正の根拠：
+API キーの渡し方：APIキーをコード、Terraform変数又はLambdaの環境変数へ直接記載せず、AWS Secrets Managerの simplechat/gemini-api-key にAWS CLIで保存した。Terraformではシークレット値を取得せず、data.aws_secretsmanager_secret.gemini_api_key からARNだけを参照した。Lambdaの環境変数には GEMINI_SECRET_ARN としてARNを渡し、Lambdaの実行ロールには当該シークレットだけを対象とする secretsmanager:GetSecretValue の権限を追加した。Lambdaは初回呼出し時にSecrets ManagerからAPIキーを取得し、同じ実行環境内ではグローバル変数に保持して再利用する構成とした。この方法により、APIキーの値はTerraformのstateに保存されない。
 
-動作の結果（Lambda のログなど）：
+観測した失敗と、その原因・修正の根拠：大きなAPIエラーは発生せず、Codespacesからの最小リクエスト及びLambdaからのリクエストはいずれも成功した。一方、当初はGemini APIのレスポンス全体をCloudWatch Logsへ記録したため、回答やトークン数に加えて thoughtSignature と responseId もログへ出力された。これらは動作確認に不要であり、将来レスポンスへ追加される情報まで記録する可能性もあるため、ログ出力を answer、finishReason、usageMetadata、modelVersion のみに限定した。修正後は thoughtSignature と responseId がログへ出力されないことを確認した。また、APIキーの実値、CloudFrontのURL及びAPI GatewayのURLがGitの差分に含まれていないことも確認した。
 
-元に戻した結果（発展2に進む場合。plan の最後の行と、ログの `Using model:`）：
+動作の結果（Lambda のログなど）：CloudFrontの画面から「桃太郎の話を3行で教えてください。」と送信したところ、Gemini APIから回答が正常に返った。Lambdaのログでは、使用モデルが gemini-3.5-flash-lite であること、HTTPエラーが発生していないこと及び次の利用量を確認した。
+
+~~~text
+使用モデル：gemini-3.5-flash-lite
+終了理由：STOP
+入力トークン数：11
+出力トークン数：38
+合計トークン数：49
+Lambda実行時間：3493.15 ms
+Lambda課金対象時間：3790 ms
+メモリ：128 MB
+最大メモリ使用量：92 MB
+HTTPエラー：なし
+APIキーのログ出力：なし
+~~~
+
+Terraformの初回planでは、Secrets Managerの読取権限を追加し、Lambdaのコード、環境変数及びモデルIDを変更するため、次の結果となった。
+
+~~~text
+Plan: 1 to add, 1 to change, 0 to destroy.
+Apply complete! Resources: 1 added, 1 changed, 0 destroyed.
+~~~
+
+ログ出力を必要最小限にする修正では、Lambdaのコードだけがin-placeで更新され、次の結果となった。
+
+~~~text
+Plan: 0 to add, 1 to change, 0 to destroy.
+Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+~~~
+
+元に戻した結果（発展2に進む場合。planの最後の行と、ログのUsing model）：LambdaコードとTerraform定義を発展1開始前の状態へ戻し、terraform.tfvars の model_id を us.amazon.nova-lite-v1:0 に戻した。planでは、Gemini用IAMポリシーだけが削除され、Lambdaのコード、GEMINI_SECRET_ARN及びMODEL_IDがBedrock用へin-placeで更新されることを確認した。
+
+~~~text
+Plan: 0 to add, 1 to change, 1 to destroy.
+Apply complete! Resources: 0 added, 1 changed, 1 destroyed.
+~~~
+
+適用後、画面から「日本の首都を一文で答えてください。」と送信し、「日本国の首都は、東京です。」との回答が返った。Lambdaのログでは、使用モデルが us.amazon.nova-lite-v1:0、終了理由が end_turn、入力11トークン、出力10トークンであることを確認した。最後に terraform plan を実行し、No changes. Your infrastructure matches the configuration. と表示されることを確認した。Secrets Managerのシークレット本体はTerraform管理外であるため残しており、AWSを使い終える際の片付けで削除する。
 
 ### 発展2の記録
 
